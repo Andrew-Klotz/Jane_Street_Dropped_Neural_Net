@@ -64,6 +64,10 @@ The development process was iterative and observation-driven:
 Install requirements:
 
 ```bash
+# GPU (CUDA 12.8)
+python -m pip install -r requirements/cuda.txt
+
+# CPU / default
 python -m pip install -r requirements/base.txt
 ```
 
@@ -93,4 +97,11 @@ For the full list of optional search parameters:
 
 ```bash
 python genetic_search.py --help
+```
+
+## Running Tests
+Install dev dependencies and run the test suite:
+```bash
+python -m pip install -r requirements/dev.txt
+pytest
 ```
