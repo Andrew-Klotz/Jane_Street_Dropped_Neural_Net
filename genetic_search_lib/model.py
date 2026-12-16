@@ -83,6 +83,8 @@ def load_layers(device: torch.device) -> LayerStore:
         elif (in_dim, out_dim) == (HIDDEN_DIM, INPUT_DIM):
             odd_layers.append(layer.layer_id)
         elif (in_dim, out_dim) == (INPUT_DIM, 1):
+            if final_layer_id:
+                raise ValueError(f"Second layer with shape {in_dim}->{out_dim} for {piece_path.name}")
             final_layer_id = layer.layer_id
         else:
             raise ValueError(f"Unexpected layer shape {in_dim}->{out_dim} for {piece_path.name}")
@@ -212,7 +214,7 @@ def prefix_states_for_permutation(
         hidden = torch.relu(torch.matmul(state, inp_weights.t()) + inp_biases)
         out_weights = layer_store.odd_weights[odd_indices[block_idx]]
         out_biases = layer_store.odd_biases[odd_indices[block_idx]]
-        state = state + torch.matmul(hidden, out_weights.t()) + out_biases
+        state = state + (torch.matmul(hidden, out_weights.t()) + out_biases)
         states.append(state)
     return states
 

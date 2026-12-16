@@ -6,4 +6,5 @@ __pycache__/
 .ruff_cache/
 .tmp/
 artifacts/
+.idea/
 data/layer_sizes.csv

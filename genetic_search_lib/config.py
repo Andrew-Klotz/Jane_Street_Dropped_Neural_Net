@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-
-import torch
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    import torch
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,7 +34,7 @@ STAGNATION_TRIGGER_GENERATIONS = 5
 STAGNATION_PROBE_BLOCK_SIZES = (1, 2, 4, 8, 12, 16, 24, 32)
 STAGNATION_PROBE_ELITES = 8
 BUBBLE_SORT_ELITES = 4
-
+DEFAULT_LOSS_TOLERANCE = 1e-9
 
 @dataclass(frozen=True)
 class AffineLayer:

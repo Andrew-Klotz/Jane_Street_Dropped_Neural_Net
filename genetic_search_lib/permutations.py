@@ -9,13 +9,15 @@ from genetic_search_lib.config import ALT_LENGTH, FINAL_INDEX, INPUT_DIM, LayerS
 
 
 def is_valid_permutation(permutation: Sequence[str], layer_store: LayerStore) -> bool:
-    if len(permutation) != FINAL_INDEX + 1:
+    if len(permutation) != FINAL_INDEX + 1 or len(set(permutation)) != len(permutation):
         return False
     if permutation[-1] != layer_store.final_layer_id:
         return False
     current_dim = INPUT_DIM
     for layer_id in permutation:
-        layer = layer_store.layers[layer_id]
+        layer = layer_store.layers.get(layer_id)
+        if not layer:
+            return False
         if layer.in_dim != current_dim:
             return False
         current_dim = layer.out_dim

@@ -62,7 +62,7 @@ def best_swap(
     top_k_full_4: int = TOP_K_FULL_4,
     top_k_full_8: int = TOP_K_FULL_8,
 ) -> tuple[tuple[str, ...], dict[str, float | int | None]]:
-    if block_size < 1 or block_size > ALT_LENGTH:
+    if block_size < 1 or block_size > ALT_LENGTH // 2:
         raise ValueError(f"Invalid block size {block_size}")
 
     sample_256 = random_sample_indices(dataset, INITIAL_SAMPLE_SIZE, sample_generator)
@@ -73,12 +73,12 @@ def best_swap(
     base_odd = perm_odd_indices.detach().cpu().tolist()
     candidate_even_rows: list[list[int]] = []
     candidate_odd_rows: list[list[int]] = []
-    full_start_specs: list[tuple[int, int, tuple[tuple[int, int, int], ...]]] = []
+    full_start_specs: list[tuple[int, int, tuple[tuple[int, int], ...]]] = []
 
     last_start = ALT_LENGTH - block_size
     for start_a in range(0, last_start + 1):
         group_row_start = len(candidate_meta)
-        finish_specs: list[tuple[int, int, int]] = []
+        finish_specs: list[tuple[int, int]] = []
         for start_b in range(start_a + block_size, last_start + 1):
             if (start_a % 2) != (start_b % 2):
                 continue
@@ -118,23 +118,10 @@ def best_swap(
             candidate_even_rows.append(candidate_even)
             candidate_odd_rows.append(candidate_odd)
             group_row_end = len(candidate_meta)
-            if finish_specs and finish_specs[-1][0] == end_boundary and finish_specs[-1][2] == group_row_end - 1:
-                finish_end_boundary, finish_start, _ = finish_specs[-1]
-                finish_specs[-1] = (finish_end_boundary, finish_start, group_row_end)
-            else:
-                finish_specs.append((end_boundary, group_row_end - group_row_start - 1, group_row_end - group_row_start))
+            finish_specs.append((end_boundary, group_row_end - group_row_start - 1))
 
         if group_row_start < len(candidate_meta):
             full_start_specs.append((start_a, group_row_start, tuple(finish_specs)))
-
-    if not candidate_meta:
-        return tuple(permutation), {
-            "baseline_loss": baseline_full_loss,
-            "best_loss": baseline_full_loss,
-            "improvement": 0.0,
-            "start_a": None,
-            "start_b": None,
-        }
 
     candidate_even_tensor = torch.tensor(candidate_even_rows, dtype=torch.long, device=dataset.inputs.device)
     candidate_odd_tensor = torch.tensor(candidate_odd_rows, dtype=torch.long, device=dataset.inputs.device)
@@ -149,7 +136,7 @@ def best_swap(
         boundary_rows_by_end: dict[int, list[int]] = {end_boundary: [] for end_boundary in unique_end_boundaries}
 
         for start_a, row_start, finish_specs in full_start_specs:
-            row_end = row_start + finish_specs[-1][2]
+            row_end = row_start + finish_specs[-1][1] + 1
             prefix_state = prefix_states[start_a // 2]
             start_block = start_a // 2
             max_end_block = finish_specs[-1][0] // 2
@@ -175,9 +162,9 @@ def best_swap(
 
                 current_boundary = 2 * (start_block + local_block + 1)
                 while finish_ptr < len(finish_specs) and finish_specs[finish_ptr][0] == current_boundary:
-                    _, rel_start, rel_end = finish_specs[finish_ptr]
-                    boundary_states_by_end[current_boundary].append(state[rel_start:rel_end].clone())
-                    boundary_rows_by_end[current_boundary].extend(range(row_start + rel_start, row_start + rel_end))
+                    rel_start = finish_specs[finish_ptr][1]
+                    boundary_states_by_end[current_boundary].append(state[rel_start].clone())
+                    boundary_rows_by_end[current_boundary].append(row_start + rel_start)
                     finish_ptr += 1
 
         for end_boundary in unique_end_boundaries:
@@ -187,7 +174,7 @@ def best_swap(
                 perm_even_indices,
                 perm_odd_indices,
                 layer_store,
-                torch.cat(boundary_states_by_end[end_boundary], dim=0),
+                torch.stack(boundary_states_by_end[end_boundary], dim=0),
                 end_boundary,
             )
             end_losses = huber_loss_from_predictions(predictions, target)
@@ -303,14 +290,14 @@ def evaluate_adjacent_block_swap_loss(
     hidden = torch.relu(torch.matmul(state, first_even_weight.t()) + first_even_bias)
     first_odd_weight = layer_store.odd_weights[perm_odd_indices[block_idx + 1]]
     first_odd_bias = layer_store.odd_biases[perm_odd_indices[block_idx + 1]]
-    state = state + torch.matmul(hidden, first_odd_weight.t()) + first_odd_bias
+    state = state + (torch.matmul(hidden, first_odd_weight.t()) + first_odd_bias)
 
     second_even_weight = layer_store.even_weights[perm_even_indices[block_idx]]
     second_even_bias = layer_store.even_biases[perm_even_indices[block_idx]]
     hidden = torch.relu(torch.matmul(state, second_even_weight.t()) + second_even_bias)
     second_odd_weight = layer_store.odd_weights[perm_odd_indices[block_idx]]
     second_odd_bias = layer_store.odd_biases[perm_odd_indices[block_idx]]
-    boundary_state = state + torch.matmul(hidden, second_odd_weight.t()) + second_odd_bias
+    boundary_state = state + (torch.matmul(hidden, second_odd_weight.t()) + second_odd_bias)
 
     predictions = forward_shared_tail_from_boundary(
         perm_even_indices,
@@ -626,7 +613,7 @@ def apply_stagnation_probe(
             updated_losses[population_idx],
             args,
             torch_generator,
-            top_k_initial_override=min(args.top_k_initial * 2, len(updated_population[population_idx])),
+            top_k_initial_override=args.top_k_initial * 2,
         )
         if float(meta["best_loss"]) < updated_losses[population_idx]:
             updated_population[population_idx] = candidate

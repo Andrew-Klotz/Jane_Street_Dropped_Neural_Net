@@ -28,7 +28,7 @@ def save_checkpoint(
             "block_size": state.block_size,
             "saved_at": time.time(),
         },
-        checkpoint_path,
+        checkpoint_path.with_suffix(".tmp"),
     )
 
     top_entries = sorted(zip(state.population, state.population_losses), key=lambda item: item[1])[:10]
@@ -45,14 +45,17 @@ def save_checkpoint(
             for permutation, loss in top_entries
         ],
     }
-    summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    summary_path.with_suffix(".tmp").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    checkpoint_path.with_suffix(".tmp").replace(checkpoint_path)
+    summary_path.with_suffix(".tmp").replace(summary_path)
 
 
 def load_checkpoint(artifact_dir: Path) -> SearchState | None:
     checkpoint_path = artifact_dir / "latest.pt"
     if not checkpoint_path.exists():
         return None
-    payload = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    payload = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     return SearchState(
         population=[
             decode_permutation(permutation_payload)

@@ -5,20 +5,19 @@ import random
 import signal
 import time
 
-DEFAULT_POPULATION_SIZE = 64
-DEFAULT_SURVIVOR_COUNT = 32
-DEFAULT_RANDOM_INJECTIONS = 16
-DEFAULT_COMBINATION_CHILDREN = 16
-DEFAULT_MAX_BLOCK_SIZE = 8
-TOP_K_INITIAL = 32
-TOP_K_FULL_4 = 4
-TOP_K_FULL_8 = 8
-CHECKPOINT_EVERY = 1
-STAGNATION_TRIGGER_GENERATIONS = 5
-BUBBLE_SORT_ELITES = 4
-
 
 def parse_args() -> argparse.Namespace:
+    from genetic_search_lib.config import  (
+        DEFAULT_POPULATION_SIZE,
+        DEFAULT_SURVIVOR_COUNT,
+        DEFAULT_RANDOM_INJECTIONS,
+        DEFAULT_COMBINATION_CHILDREN,
+        DEFAULT_MAX_BLOCK_SIZE,
+        TOP_K_INITIAL,
+        TOP_K_FULL_4,
+        TOP_K_FULL_8,
+        DEFAULT_LOSS_TOLERANCE
+    )
     parser = argparse.ArgumentParser(description="Genetic/local search for Jane Street dropped neural net.")
     parser.add_argument("--population-size", type=int, default=DEFAULT_POPULATION_SIZE)
     parser.add_argument("--survivors", type=int, default=DEFAULT_SURVIVOR_COUNT)
@@ -32,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top-k-full-4", type=int, default=TOP_K_FULL_4)
     parser.add_argument("--top-k-full-8", type=int, default=TOP_K_FULL_8)
     parser.add_argument("--enable-elite-bubble-search", action="store_true")
+    parser.add_argument("--loss-tolerance", type=float, default=DEFAULT_LOSS_TOLERANCE)
     return parser.parse_args()
 
 
@@ -40,7 +40,13 @@ def main() -> None:
     import torch
 
     from genetic_search_lib.checkpoints import load_checkpoint, save_checkpoint
-    from genetic_search_lib.config import ARTIFACTS_DIR, SearchState
+    from genetic_search_lib.config import (
+        ARTIFACTS_DIR,
+        SearchState,
+        BUBBLE_SORT_ELITES,
+        STAGNATION_TRIGGER_GENERATIONS,
+        CHECKPOINT_EVERY
+    )
     from genetic_search_lib.model import evaluate_permutations, get_device, load_dataset, load_layers
     from genetic_search_lib.permutations import (
         choose_combination_children,
@@ -153,10 +159,10 @@ def main() -> None:
         prior_losses = list(state.population_losses)
         best_index = min(range(len(improved_population)), key=lambda idx: improved_losses[idx])
         best_perm = improved_population[best_index]
-        best_full_loss = evaluate_permutations([best_perm], layer_store, dataset, dataset.sample_full)[0]
-        improved_losses[best_index] = best_full_loss
+        improved_losses[best_index] = evaluate_permutations([best_perm], layer_store, dataset, dataset.sample_full)[0]
         ranked = sorted(zip(improved_population, improved_losses), key=lambda item: item[1])
         best_perm, best_full_loss = ranked[0]
+
         if best_full_loss < state.best_loss:
             stagnant_generations = 0
         else:
@@ -176,8 +182,7 @@ def main() -> None:
             stagnant_generations = 0
             best_index = min(range(len(improved_population)), key=lambda idx: improved_losses[idx])
             best_perm = improved_population[best_index]
-            best_full_loss = evaluate_permutations([best_perm], layer_store, dataset, dataset.sample_full)[0]
-            improved_losses[best_index] = best_full_loss
+            improved_losses[best_index] = evaluate_permutations([best_perm], layer_store, dataset, dataset.sample_full)[0]
             ranked = sorted(zip(improved_population, improved_losses), key=lambda item: item[1])
             best_perm, best_full_loss = ranked[0]
 
@@ -227,6 +232,15 @@ def main() -> None:
             f"stagnant_generations={stagnant_generations} "
             f"elapsed={time.time() - generation_start:.1f}s"
         )
+
+        if best_full_loss <= args.loss_tolerance:
+            state.population = improved_population
+            state.population_losses = improved_losses
+            print(f"found {best_full_loss:.4g} pred loss on the full dataset{f' ( <= loss_tolerance = {args.loss_tolerance:.4g})' if best_full_loss > 0 else ''}")
+            solution_path = save_solution_file(best_perm, ARTIFACTS_DIR)
+            print(f"solution written to {solution_path}")
+            save_checkpoint(state, ARTIFACTS_DIR)
+            break
 
         survivor_target = min(args.survivors, len(improved_population))
         survivor_pairs = select_survivors(
@@ -301,21 +315,16 @@ def main() -> None:
             state.block_size += 1
             print(f"increasing block size to {state.block_size} due to small elite average improvement")
 
-        if best_full_loss <= 0.0:
-            print("found zero pred loss on the full dataset")
-            solution_path = save_solution_file(best_perm, ARTIFACTS_DIR)
-            print(f"solution written to {solution_path}")
+        if stop_requested["value"]:
             save_checkpoint(state, ARTIFACTS_DIR)
+            print("stop requested; checkpoint saved and exiting")
             break
 
         if state.generation % CHECKPOINT_EVERY == 0:
             save_checkpoint(state, ARTIFACTS_DIR)
             print(f"checkpoint saved to {ARTIFACTS_DIR}")
 
-        if stop_requested["value"]:
-            save_checkpoint(state, ARTIFACTS_DIR)
-            print("stop requested; checkpoint saved and exiting")
-            break
+
 
 
 if __name__ == "__main__":
